@@ -1,10 +1,7 @@
 package com.docassistant.config;
 
-import com.docassistant.ratelimit.ClientIpResolver;
-import com.docassistant.ratelimit.IpHasher;
-import com.docassistant.ratelimit.RateLimitService;
-import com.docassistant.session.SessionService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +10,11 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
-import java.util.List;
+import com.docassistant.ratelimit.ClientIpResolver;
+import com.docassistant.ratelimit.IpHasher;
+import com.docassistant.ratelimit.RateLimitService;
+import com.docassistant.session.SessionService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Configuration
 public class WebConfig {
@@ -24,7 +25,7 @@ public class WebConfig {
         config.setAllowedOrigins(List.of(properties.getSecurity().getFrontendOrigin()));
         config.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Content-Type", "Accept", properties.getSession().getCsrfHeaderName()));
-        config.setExposedHeaders(List.of("Retry-After"));
+        config.setExposedHeaders(List.of("Retry-After", properties.getSession().getCsrfHeaderName()));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

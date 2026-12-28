@@ -52,6 +52,7 @@ class SessionIsolationAndUploadIntegrationTest extends AbstractPostgresIntegrati
         String xsrfA = extractCookieValue(cookiesA, "XSRF-TOKEN");
         assertThat(sidA).isNotBlank();
         assertThat(xsrfA).isNotBlank();
+        assertThat(limitsA.getHeaders().getFirst("X-XSRF-TOKEN")).isEqualTo(xsrfA);
         assertThat(cookiesA.stream().filter(c -> c.startsWith("sid=")).findFirst().orElse(""))
                 .contains("HttpOnly");
 

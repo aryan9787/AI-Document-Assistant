@@ -68,10 +68,34 @@ export class ApiClientError extends Error {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
 
+// Cross-origin deploys (Cloudflare Pages -> Render) cannot read the API's XSRF-TOKEN cookie
+// from document.cookie. The backend echoes the token in this response header instead.
+let csrfToken: string | null = null;
+
 function readCookie(name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+function rememberCsrfToken(res: Response): void {
+  const headerToken = res.headers.get('X-XSRF-TOKEN');
+  if (headerToken) {
+    csrfToken = headerToken;
+  }
+}
+
+async function apiFetch(path: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(`${API_BASE_URL}${path}`, init);
+  rememberCsrfToken(res);
+  return res;
+}
+
+async function ensureCsrfToken(): Promise<void> {
+  if (csrfToken || readCookie('XSRF-TOKEN')) {
+    return;
+  }
+  await fetchLimits();
 }
 
 async function parseErrorResponse(res: Response): Promise<ApiClientError> {
@@ -97,7 +121,7 @@ async function parseErrorResponse(res: Response): Promise<ApiClientError> {
 
 function buildMutationHeaders(extra?: Record<string, string>): HeadersInit {
   const headers: Record<string, string> = { ...(extra ?? {}) };
-  const xsrf = readCookie('XSRF-TOKEN');
+  const xsrf = csrfToken ?? readCookie('XSRF-TOKEN');
   if (xsrf) {
     headers['X-XSRF-TOKEN'] = xsrf;
   }
@@ -105,7 +129,7 @@ function buildMutationHeaders(extra?: Record<string, string>): HeadersInit {
 }
 
 export async function fetchLimits(): Promise<LimitsSnapshot> {
-  const res = await fetch(`${API_BASE_URL}/api/limits`, {
+  const res = await apiFetch('/api/limits', {
     method: 'GET',
     credentials: 'include',
   });
@@ -116,7 +140,7 @@ export async function fetchLimits(): Promise<LimitsSnapshot> {
 }
 
 export async function fetchDocuments(): Promise<DocumentItem[]> {
-  const res = await fetch(`${API_BASE_URL}/api/documents`, {
+  const res = await apiFetch('/api/documents', {
     method: 'GET',
     credentials: 'include',
   });
@@ -127,10 +151,11 @@ export async function fetchDocuments(): Promise<DocumentItem[]> {
 }
 
 export async function uploadDocument(file: File): Promise<DocumentItem> {
+  await ensureCsrfToken();
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${API_BASE_URL}/api/documents`, {
+  const res = await apiFetch('/api/documents', {
     method: 'POST',
     credentials: 'include',
     headers: buildMutationHeaders(),
@@ -143,7 +168,8 @@ export async function uploadDocument(file: File): Promise<DocumentItem> {
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(id)}`, {
+  await ensureCsrfToken();
+  const res = await apiFetch(`/api/documents/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     credentials: 'include',
     headers: buildMutationHeaders(),
@@ -154,7 +180,8 @@ export async function deleteDocument(id: string): Promise<void> {
 }
 
 export async function askQuestion(question: string): Promise<QuestionAnswerResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/questions`, {
+  await ensureCsrfToken();
+  const res = await apiFetch('/api/questions', {
     method: 'POST',
     credentials: 'include',
     headers: buildMutationHeaders({ 'Content-Type': 'application/json' }),

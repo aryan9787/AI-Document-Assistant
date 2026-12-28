@@ -1,23 +1,5 @@
 package com.docassistant.config;
 
-import com.docassistant.api.error.ApiError;
-import com.docassistant.api.error.ApiException;
-import com.docassistant.ratelimit.ClientIpResolver;
-import com.docassistant.ratelimit.IpHasher;
-import com.docassistant.ratelimit.RateLimitService;
-import com.docassistant.session.SessionService;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.Cookie;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
-import org.springframework.web.filter.OncePerRequestFilter;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -25,6 +7,26 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Set;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import com.docassistant.api.error.ApiError;
+import com.docassistant.api.error.ApiException;
+import com.docassistant.ratelimit.ClientIpResolver;
+import com.docassistant.ratelimit.IpHasher;
+import com.docassistant.ratelimit.RateLimitService;
+import com.docassistant.session.SessionService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Handles three cross-cutting concerns for /api/** endpoints:
@@ -101,32 +103,27 @@ public class ApiRequestFilter extends OncePerRequestFilter {
         request.setAttribute(SessionService.SESSION_ID_ATTR, resolution.session().getId());
 
         if (resolution.newlyCreated()) {
-            ResponseCookie cookie = ResponseCookie.from(
+            response.addHeader(
+                    HttpHeaders.SET_COOKIE,
+                    sessionCookie(
                             properties.getSession().getCookieName(),
-                            resolution.session().getId().toString())
-                    .httpOnly(true)
-                    .secure(properties.getSession().isCookieSecure())
-                    .sameSite(properties.getSession().getCookieSameSite())
-                    .path("/")
-                    .maxAge(Duration.ofHours(properties.getSession().getTtlHours()))
-                    .build();
-            response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+                            resolution.session().getId().toString(),
+                            true
+                    ).toString()
+            );
         }
 
-        // 3. CSRF double-submit cookie + Origin check
+        // 3. CSRF double-submit cookie + Origin check.
+        // The SPA on another origin cannot read this cookie via document.cookie, so the
+        // token is also returned in X-XSRF-TOKEN for the frontend to echo on mutations.
         String csrfCookieName = properties.getSession().getCsrfCookieName();
-        String existingCsrfCookie = readCookie(request, csrfCookieName);
-        if (existingCsrfCookie == null || existingCsrfCookie.isBlank()) {
-            String newToken = generateCsrfToken();
-            ResponseCookie csrfCookie = ResponseCookie.from(csrfCookieName, newToken)
-                    .httpOnly(false)
-                    .secure(properties.getSession().isCookieSecure())
-                    .sameSite(properties.getSession().getCookieSameSite())
-                    .path("/")
-                    .maxAge(Duration.ofHours(properties.getSession().getTtlHours()))
-                    .build();
-            response.addHeader(HttpHeaders.SET_COOKIE, csrfCookie.toString());
+        String csrfHeaderName = properties.getSession().getCsrfHeaderName();
+        String csrfToken = readCookie(request, csrfCookieName);
+        if (csrfToken == null || csrfToken.isBlank()) {
+            csrfToken = generateCsrfToken();
+            response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie(csrfCookieName, csrfToken, false).toString());
         }
+        response.setHeader(csrfHeaderName, csrfToken);
 
         if (properties.getSecurity().isCsrfEnabled() && !SAFE_METHODS.contains(request.getMethod().toUpperCase())) {
             String origin = request.getHeader(HttpHeaders.ORIGIN);
@@ -135,8 +132,8 @@ public class ApiRequestFilter extends OncePerRequestFilter {
                 return;
             }
 
-            String headerToken = request.getHeader(properties.getSession().getCsrfHeaderName());
-            if (existingCsrfCookie == null || headerToken == null || !constantTimeEquals(existingCsrfCookie, headerToken)) {
+            String headerToken = request.getHeader(csrfHeaderName);
+            if (headerToken == null || !constantTimeEquals(csrfToken, headerToken)) {
                 writeError(response, HttpStatus.FORBIDDEN, "CSRF_INVALID",
                         "Missing or invalid CSRF token. Refresh the page and try again.", null);
                 return;
@@ -153,6 +150,24 @@ public class ApiRequestFilter extends OncePerRequestFilter {
         String supplied = request.getHeader("X-Eval-Secret");
         String expected = properties.getEval().getSecret();
         return supplied != null && expected != null && !expected.isBlank() && constantTimeEquals(expected, supplied);
+    }
+
+    private ResponseCookie sessionCookie(String name, String value, boolean httpOnly) {
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value)
+                .httpOnly(httpOnly)
+                .secure(properties.getSession().isCookieSecure())
+                .sameSite(properties.getSession().getCookieSameSite())
+                .path("/")
+                .maxAge(Duration.ofHours(properties.getSession().getTtlHours()));
+        if (shouldPartitionCrossSiteCookies()) {
+            builder.partitioned(true);
+        }
+        return builder.build();
+    }
+
+    private boolean shouldPartitionCrossSiteCookies() {
+        return properties.getSession().isCookieSecure()
+                && "None".equalsIgnoreCase(properties.getSession().getCookieSameSite());
     }
 
     private String readCookie(HttpServletRequest request, String name) {
