@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: docassistant-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-docassistant}
+      POSTGRES_USER: ${POSTGRES_USER:-docassistant}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docassistant_local_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-docassistant} -d ${POSTGRES_DB:-docassistant}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: docassistant-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-docassistant}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-docassistant}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-docassistant_local_pass}
+      APP_FRONTEND_ORIGIN: ${APP_FRONTEND_ORIGIN:-http://localhost:5173}
+      APP_SESSION_COOKIE_SECURE: ${APP_SESSION_COOKIE_SECURE:-false}
+      APP_SESSION_COOKIE_SAME_SITE: ${APP_SESSION_COOKIE_SAME_SITE:-Lax}
+      APP_IP_HASH_SALT: ${APP_IP_HASH_SALT:-change-me-local-dev-salt-32-chars-min}
+      APP_TRUSTED_PROXIES: ${APP_TRUSTED_PROXIES:-}
+      APP_AI_PROVIDER: ${APP_AI_PROVIDER:-auto}
+      APP_AI_BEDROCK_ENABLED: ${APP_AI_BEDROCK_ENABLED:-true}
+      APP_AI_AWS_REGION: ${APP_AI_AWS_REGION:-us-east-1}
+      APP_AI_EMBEDDING_MODEL_ID: ${APP_AI_EMBEDDING_MODEL_ID:-amazon.titan-embed-text-v2:0}
+      APP_AI_EMBEDDING_DIMENSIONS: ${APP_AI_EMBEDDING_DIMENSIONS:-1024}
+      APP_AI_ANSWER_MODEL_ID: ${APP_AI_ANSWER_MODEL_ID:-amazon.nova-micro-v1:0}
+      APP_AI_MAX_INPUT_CONTEXT_TOKENS: ${APP_AI_MAX_INPUT_CONTEXT_TOKENS:-3000}
+      APP_AI_MAX_OUTPUT_TOKENS: ${APP_AI_MAX_OUTPUT_TOKENS:-512}
+      APP_AI_MIN_SIMILARITY_THRESHOLD: ${APP_AI_MIN_SIMILARITY_THRESHOLD:-0.25}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      APP_EVAL_ENABLED: ${APP_EVAL_ENABLED:-false}
+      APP_EVAL_SECRET: ${APP_EVAL_SECRET:-local-eval-secret}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+    container_name: docassistant-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+
+volumes:
+  postgres_data:
